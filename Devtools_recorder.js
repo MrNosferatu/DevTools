@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — API Recorder Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.30
+// @version      3.6.31
 // @description  API Recorder plugin for DevTools Sidebar — passively documents endpoint shapes and exports/pushes them as a Postman collection.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -1373,7 +1373,7 @@ DT_registerPlugin(function createRecorderPlugin(ctx) {
     // anywhere inside the open menu (including its padding, not just its buttons),
     // can never be mistaken for an "outside" click and instantly close the menu
     // it just opened.
-    document.addEventListener('click', e => {
+    ctx.onDoc('click', e => {
       // Shadow DOM retargets e.target to the host; use the true inner node.
       const t = (e.composedPath && e.composedPath()[0]) || e.target;
       if (t.closest && (t.closest('.dt-rec-kebab-btn') || t.closest('#dt-rec-kebab-portal'))) return;

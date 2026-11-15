@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — Base URL Switcher Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.30
+// @version      3.6.31
 // @description  Base URL Switcher plugin for DevTools Sidebar — a floating button for swapping between configured environments (prod/staging/...) on matching pages.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -324,7 +324,7 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
     if (colorAssigned) Store.set('baseurl.groups', state.baseUrl.groups);
     if (!renderBaseUrlEntries._closerBound) {
       renderBaseUrlEntries._closerBound = true;
-      document.addEventListener('click', () => {
+      ctx.onDoc('click', () => {
         $$('.dt-baseurl-entry .dt-baseurl-color-strip').forEach(s => s.style.display = 'none');
       });
     }
@@ -409,7 +409,7 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
     // leaked hundreds of handlers over a session.
     if (!bindBaseUrlFab._closerBound) {
       bindBaseUrlFab._closerBound = true;
-      document.addEventListener('click', () => {
+      ctx.onDoc('click', () => {
         const menu = $('dt-baseurl-fab-menu');
         if (menu) menu.classList.remove('open');
       });

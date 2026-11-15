@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar
 // @namespace    http://tampermonkey.net/
-// @version      3.6.30
+// @version      3.6.31
 // @description  Some tools for web development
 // @author       MrNosferatu
 // @match        http://*/*
@@ -330,34 +330,156 @@
     (document.head || document.documentElement).appendChild(link);
   }
 
-  // Neutralize page-level focus traps (Ant Design / rc-dialog Modals and the
-  // like) that yank focus back into their dialog whenever it "escapes". Our UI
-  // lives in a sibling shadow host, so focusing one of our inputs while such a
-  // modal is open triggers the trap and the field becomes uneditable ("input
-  // blocked"). Registered at document-start (before any page modal mounts) on
-  // window+document CAPTURE so it runs before the page's own listener; for focus
-  // events whose retargeted path includes our host, stopImmediatePropagation
-  // prevents the page's trap from ever seeing them. The focus still lands (these
-  // events aren't cancelable), and our own UI never relies on focus-event
-  // propagation (it focuses elements imperatively), so nothing of ours breaks —
-  // and page events (target outside our host) are untouched.
-  function installFocusIsolation() {
-    if (installFocusIsolation._done) return;
-    installFocusIsolation._done = true;
-    const guard = e => {
-      if (!dtHost) return;
-      const inUs = e.composedPath ? e.composedPath().indexOf(dtHost) !== -1 : (e.target === dtHost);
-      if (inUs) e.stopImmediatePropagation();
-    };
-    ['focusin', 'focusout', 'focus', 'blur'].forEach(type => {
-      try { window.addEventListener(type, guard, true); } catch {}
-      try { document.addEventListener(type, guard, true); } catch {}
+  // ─── Page isolation (events + focus) ─────────────────────────────────────────
+  // The shadow root isolates our CSS, but DOM events fired inside it are still
+  // `composed`: they travel window → document → … → our host, so any page
+  // listener on window/document sees them first and can swallow keystrokes
+  // (global shortcuts), cancel clicks/focus ("click outside" handlers and
+  // focus-trap libraries), block selection/copy/paste/right-click, hijack the
+  // wheel, or yank focus back into its own modal.
+  //
+  // To make the UI behave as if it lived in its own document, a single
+  // window-CAPTURE listener (registered at document-start, so it runs before
+  // anything the page adds) intercepts those events when they originate inside
+  // our host and:
+  //   1. stopImmediatePropagation()s the real event — no page listener, on any
+  //      node or phase, ever sees it. Its default action (typing, focusing,
+  //      activating a button, scrolling) still happens: defaults don't depend
+  //      on propagation.
+  //   2. re-dispatches a NON-composed replica on the true inner target, so the
+  //      event runs capture → target → bubble entirely inside the shadow root
+  //      and reaches our own handlers (and CodeMirror's). preventDefault() on
+  //      the replica is forwarded to the real event.
+  // The replica is a plain Event carrying the original's fields (not a real
+  // MouseEvent — a synthetic MouseEvent 'click' would run the element's
+  // activation behaviour a second time, e.g. toggling a checkbox twice).
+  //
+  // mouseup / mousemove / pointerup / pointermove are deliberately NOT tunnelled:
+  // drag handlers (ours and CodeMirror's) listen for them on `document`, and a
+  // page can't do harm with them.
+  //
+  // Our own document-level listeners that must also see events from inside the
+  // UI register through onDoc(), which additionally binds on the shadow root
+  // (where the replicas bubble to).
+  const ISO_TYPES = ['keydown','keypress','keyup','beforeinput','input','compositionstart','compositionupdate','compositionend',
+    'mousedown','pointerdown','click','dblclick','auxclick','contextmenu','paste','copy','cut','selectstart',
+    'focusin','focusout','focus','blur'];
+  const ISO_EDITABLE = 'input,textarea,select,[contenteditable]';
+  const iso = { outsideAt: 0, tabAt: 0, reclaims: [], lost: null, lostAt: 0 };
+  function isoReplica(e) {
+    const c = new Event(e.type, { bubbles: e.bubbles, cancelable: e.cancelable, composed: false });
+    for (const k in e) {
+      if (k in Event.prototype || k === 'isTrusted') continue;
+      let v; try { v = e[k]; } catch { continue; }
+      try { Object.defineProperty(c, k, { value: typeof v === 'function' ? v.bind(e) : v, configurable: true, writable: true }); } catch {}
+    }
+    return c;
+  }
+  // Focus was taken from one of our fields without the user asking for it (a
+  // page script calling someInput.focus() — re-render autofocus, a polling
+  // focus trap, …): take it back. Only when a page ELEMENT now holds focus;
+  // never after a click/tap outside us, a Tab, into an iframe, or when our
+  // field is gone/hidden (modal closed).
+  function isoReclaim(el) {
+    const now = Date.now();
+    if (now - iso.outsideAt < 600 || now - iso.tabAt < 600) return;
+    if (!el || !el.isConnected || !el.matches || !el.matches(ISO_EDITABLE) || !el.getClientRects().length) return;
+    const a = document.activeElement;
+    if (!a || a === dtHost || a === document.body || a === document.documentElement || /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(a.tagName)) return;
+    try { if (!document.hasFocus()) return; } catch {}
+    // Bounded, so a page that polls focus can't lock us into an endless tug of war.
+    iso.reclaims = iso.reclaims.filter(t => now - t < 2000);
+    if (iso.reclaims.length >= 40) return;
+    iso.reclaims.push(now);
+    try { el.focus({ preventScroll: true }); } catch {}
+  }
+  function isoGuard(e) {
+    if (!dtHost) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    const inUs = path.indexOf(dtHost) > 0; // > 0: originated INSIDE the shadow tree
+    const type = e.type;
+    if (!inUs) {
+      if (type === 'mousedown' || type === 'pointerdown') iso.outsideAt = Date.now();
+      // Focus just landed on a page element straight from one of our fields:
+      // reclaim right here, in the same task, so not even one keystroke lands
+      // in the page.
+      else if (type === 'focusin' && iso.lost && Date.now() - iso.lostAt < 100) { const el = iso.lost; iso.lost = null; isoReclaim(el); }
+      return;
+    }
+    if (type === 'keydown' && e.key === 'Tab') iso.tabAt = Date.now();
+    if (type === 'mousedown' || type === 'pointerdown') iso.reclaims.length = 0;
+    const target = path[0];
+    let replica;
+    try { replica = isoReplica(e); } catch { return; } // can't replicate → leave the event alone
+    e.stopImmediatePropagation();
+    let ok = true;
+    try { ok = target.dispatchEvent(replica); } catch (err) { console.warn('[DevTools] isolated event handler failed:', err); }
+    if (!ok) e.preventDefault();
+    if (type === 'focusout') { iso.lost = target; iso.lostAt = Date.now(); setTimeout(() => { if (iso.lost === target) { iso.lost = null; isoReclaim(target); } }, 0); }
+  }
+  function installIsolation() {
+    if (installIsolation._done) return;
+    installIsolation._done = true;
+    // The extension bundle reserves the first window-capture slot synchronously
+    // at document-start (its sources run later, after an async storage handshake)
+    // — plug into that instead of registering behind the page's listeners.
+    const early = (typeof __dtIsoEarly !== 'undefined' && __dtIsoEarly) || null;
+    if (early) early.handler = isoGuard;
+    ISO_TYPES.forEach(type => {
+      if (early && early.types.indexOf(type) !== -1) return;
+      try { window.addEventListener(type, isoGuard, true); } catch {}
     });
+    // Touch taps outside us also count as "the user moved on" for focus reclaim.
+    try { window.addEventListener('touchstart', e => { if (dtHost && e.composedPath().indexOf(dtHost) === -1) iso.outsideAt = Date.now(); }, { capture: true, passive: true }); } catch {}
+  }
+  // Wheel is isolated too (scroll-hijack libraries preventDefault it), but the
+  // listener has to be non-passive to forward preventDefault — which would cost
+  // every page its fast scrolling. So it's only attached while the pointer is
+  // actually over our UI.
+  function installHostGuards() {
+    if (!dtHost || installHostGuards._done) return;
+    installHostGuards._done = true;
+    const opts = { capture: true, passive: false };
+    dtHost.addEventListener('mouseenter', () => { try { window.addEventListener('wheel', isoGuard, opts); } catch {} });
+    dtHost.addEventListener('mouseleave', () => { try { window.removeEventListener('wheel', isoGuard, opts); } catch {} });
+    // Modal libraries mark every sibling of their dialog inert / aria-hidden, and
+    // some pages restyle or drop unknown top-level nodes. Undo all of that.
+    const HOST_STYLE = 'all:initial!important';
+    const heal = () => {
+      ['inert', 'hidden', 'aria-hidden', 'class'].forEach(a => { if (dtHost.hasAttribute(a)) dtHost.removeAttribute(a); });
+      if (dtHost.getAttribute('style') !== dtHost._dtStyle) { dtHost.style.cssText = HOST_STYLE; dtHost._dtStyle = dtHost.getAttribute('style'); }
+    };
+    dtHost._dtStyle = dtHost.getAttribute('style');
+    try {
+      new MutationObserver(heal).observe(dtHost, { attributes: true });
+      let readds = 0;
+      new MutationObserver(() => {
+        if (dtHost.parentNode === document.documentElement || !document.documentElement || readds > 20) return;
+        readds++;
+        document.documentElement.appendChild(dtHost);
+      }).observe(document, { childList: true, subtree: false });
+      new MutationObserver(() => {
+        if (dtHost.isConnected || !document.documentElement || readds > 20) return;
+        readds++;
+        document.documentElement.appendChild(dtHost);
+      }).observe(document.documentElement, { childList: true });
+    } catch {}
+  }
+  // Document-level listener that also fires for events from inside our UI (see
+  // the isolation notes above). Use instead of document.addEventListener for
+  // anything that must react to keys/clicks regardless of where they land.
+  function onDoc(type, fn, capture) {
+    document.addEventListener(type, fn, !!capture);
+    const r = ensureRoot(); if (r) r.addEventListener(type, fn, !!capture);
+  }
+  function offDoc(type, fn, capture) {
+    document.removeEventListener(type, fn, !!capture);
+    if (dtRoot) dtRoot.removeEventListener(type, fn, !!capture);
   }
 
   function inject() {
     injectCriticalHide(); // safety: ensure the guard exists before any element is inserted
-    installFocusIsolation(); // defuse page focus traps (antd Modal, etc.) that steal our inputs' focus
+    installIsolation(); installHostGuards(); // keep page scripts out of our events/focus (see "Page isolation")
     injectFonts();
     const mount = rootMount();
     const style = document.createElement('style');
@@ -949,8 +1071,8 @@
       finish();
     };
     const finish = () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onOutside, true);
+      offDoc('keydown', onKey, true);
+      offDoc('mousedown', onOutside, true);
       state._captureKeybind = null;
       state._captureCancel = null;
       syncKeybindUI();
@@ -958,8 +1080,8 @@
     const onOutside = e => { const t = (e.composedPath && e.composedPath()[0]) || e.target; if (!t.closest || !t.closest(`.dt-kb-row[data-kb="${id}"]`)) finish(); };
     // Store the cancel fn so cancelKeybindCapture() can reach it.
     state._captureCancel = finish;
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onOutside, true);
+    onDoc('keydown', onKey, true);
+    onDoc('mousedown', onOutside, true);
   }
   function cancelKeybindCapture() {
     if (state._captureCancel) { const c = state._captureCancel; state._captureCancel = null; c(); }
@@ -1284,8 +1406,8 @@
     // page can swallow the event. Only preventDefault/stopPropagation when a
     // combo actually matches one of ours (see handleGlobalHotkey), so unrelated
     // page shortcuts are left untouched.
-    document.addEventListener('keydown', handleGlobalHotkey, true);
-    document.addEventListener('keyup', handleGlobalHotkeyUp, true);
+    onDoc('keydown', handleGlobalHotkey, true);
+    onDoc('keyup', handleGlobalHotkeyUp, true);
     // If focus leaves the page mid-hold (e.g. Alt-Tab), the keyup may never
     // arrive — end the hold defensively so intercept doesn't get stuck on.
     realWindow.addEventListener('blur', endHold);
@@ -1349,7 +1471,7 @@
         });
       });
 
-    document.addEventListener('click', e => {
+    onDoc('click', e => {
       // Fires for every click on the host page. When the sidebar is closed (the
       // overwhelmingly common state) there's nothing to close — bail before doing
       // any DOM lookups or classList/contains checks.
@@ -4142,6 +4264,8 @@
     getFetch: () => _nativeFetch || _fetch,
     updatePostmanKeyWarning,
     notifyPluginsBaseUrlGroupsChanged,
+    // document-level listeners that also see events from inside the (isolated) UI
+    onDoc, offDoc,
   };
   const plugins = (window.__DT_PLUGIN_FACTORIES__ || []).map(factory => factory(ctx));
   plugins.forEach(p => { if (p.getDefaultState) state[p.id] = p.getDefaultState(); });
@@ -4178,6 +4302,8 @@
   // Put the flash-guard in place immediately (document-start), before boot() has
   // even finished waiting for the @require'd CSS/HTML on a cold cache.
   injectCriticalHide();
+  // Claim first place in the window capture chain before any page script runs.
+  installIsolation();
   // Apply a remembered per-site Force Dark before first paint (independent of the
   // sidebar, which may still be waiting on its @require'd CSS/HTML).
   applyForceDarkIfEnabled();
