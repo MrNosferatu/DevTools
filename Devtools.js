@@ -953,20 +953,10 @@
       handle.style.right = isLeft ? '0' : 'auto';
     }
 
-    // Base URL FAB — keep it off the sidebar. The FAB lives at the bottom-right;
-    // an open right-side sidebar would sit on top of it, so slide it left to rest
-    // just past the sidebar's inner edge (the CSS `right` transition animates it
-    // in step with the panel). A left-side or closed sidebar never overlaps the
-    // bottom-right corner, so it returns to its default 24px inset.
-    const fab = $('dt-baseurl-fab');
-    if (fab) {
-      const pushLeft = state.sidebarOpen && !isLeft;
-      fab.style.right = pushLeft ? (width + 24) + 'px' : '';
-      // Close the switcher menu on any layout change so it never animates
-      // mid-slide from a stale anchor position.
-      const fabMenu = $('dt-baseurl-fab-menu');
-      if (fabMenu) fabMenu.classList.remove('open');
-    }
+    // Plugin-owned floating UI (e.g. the Base URL FAB) repositions itself around
+    // the sidebar. `plugins` is created after this function is defined but before
+    // inject() ever calls it; the guard covers any earlier call.
+    try { plugins.forEach(p => p.onLayout && p.onLayout()); } catch (e) { /* plugins not ready yet */ }
 
     // Sync settings UI
     const slider = $('dt-sb-width-slider');
