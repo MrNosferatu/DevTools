@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — Form Autofill Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.30
+// @version      3.6.31
 // @description  Form Autofill plugin for DevTools Sidebar — detect forms on the page, configure per-field fill values (fixed text, dynamic tokens, or defaults for selects/radios/checkboxes), with URL-param conditions, and fill them automatically on load.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -405,7 +405,7 @@ DT_registerPlugin(function createFormFillPlugin(ctx) {
       _pickActive = false;
       doc.removeEventListener('mousemove', onMove, true);
       doc.removeEventListener('click', onClick, true);
-      doc.removeEventListener('keydown', onKey, true);
+      ctx.offDoc('keydown', onKey, true);
       box.remove(); hint.remove();
     };
     const onClick = e => {
@@ -417,7 +417,7 @@ DT_registerPlugin(function createFormFillPlugin(ctx) {
     const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); cleanup(); } };
     doc.addEventListener('mousemove', onMove, true);
     doc.addEventListener('click', onClick, true);
-    doc.addEventListener('keydown', onKey, true);
+    ctx.onDoc('keydown', onKey, true);
   }
   function finishFormPick(container) {
     const fields = collectFields(container);

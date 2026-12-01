@@ -78,6 +78,16 @@ function buildBundle(version, requires) {
   if (window.__dtSidebarExtension) return; // guard against double injection
   Object.defineProperty(window, '__dtSidebarExtension', { value: true });
 
+  // ─── Early event-isolation hook ─────────────────────────────────────────────
+  // The sources below only run once the storage bridge has answered (async), by
+  // which time page scripts have registered their own listeners. Devtools.js's
+  // page isolation must be FIRST in the window capture chain, so reserve that
+  // spot now, synchronously at document-start, and let installIsolation() plug
+  // its handler in later (see "Page isolation" in Devtools.js).
+  const __dtIsoEarly = { handler: null, types: ['keydown','keypress','keyup','beforeinput','input','compositionstart','compositionupdate','compositionend',
+    'mousedown','pointerdown','click','dblclick','auxclick','contextmenu','paste','copy','cut','selectstart','focusin','focusout','focus','blur'] };
+  __dtIsoEarly.types.forEach(t => window.addEventListener(t, e => { if (__dtIsoEarly.handler) __dtIsoEarly.handler(e); }, true));
+
   // ─── Storage bridge (see extension/bridge.js) ──────────────────────────────
   let port = null, cache = null, booted = false;
   const listeners = {};
