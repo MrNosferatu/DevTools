@@ -138,6 +138,16 @@ function DT_createDarkEngine(options) {
     const k = Math.min(1, Math.max(0, (C - 0.04) / 0.1));
     return base + (Math.min(L, 0.5) - base) * k;
   }
+  // Translucent text (design systems express secondary / placeholder / disabled
+  // text as rgba(0,0,0,.45 / .25)) keeps its alpha but is now light-on-dark,
+  // where the same alpha reads far dimmer: .25 lands at ~2:1 contrast and the
+  // text all but vanishes. Pull alpha toward 1 so the grey tiers stay ordered
+  // but readable (.25→.59, .45→.70, .65→.81, .88→.93). Near-zero alphas (fades,
+  // hidden text) ramp in gently so they stay invisible.
+  function fgAlpha(a) {
+    if (!(a > 0) || a >= 1) return a;
+    return Math.min(1, a + (1 - a) * 0.45 * Math.min(1, a / 0.15));
+  }
   const roleCache = new Map();
   function roleColor(rgba, role) {
     const key = role + rgba.join(',');
@@ -145,7 +155,8 @@ function DT_createDarkEngine(options) {
     if (out) return out;
     const [L, C, h] = rgbToOklch(rgba);
     const [r, g, b] = oklchToRgb(role === 'bg' ? bgLightness(L, C) : ROLE_L[role](L), C * ROLE_C[role], h);
-    out = rgba[3] < 1 ? `rgba(${r}, ${g}, ${b}, ${+rgba[3].toFixed(3)})` : `rgb(${r}, ${g}, ${b})`;
+    const a = role === 'fg' ? fgAlpha(rgba[3]) : rgba[3];
+    out = a < 1 ? `rgba(${r}, ${g}, ${b}, ${+a.toFixed(3)})` : `rgb(${r}, ${g}, ${b})`;
     if (roleCache.size > 20000) roleCache.clear();
     roleCache.set(key, out);
     return out;
