@@ -797,7 +797,7 @@ const CSS = `
   /* Base URL floating action button */
   /* z-index sits BELOW the sidebar (999990) so an open sidebar always covers the
      FAB rather than the FAB floating on top of it. applyLayout() also slides the
-     FAB along the sidebar's inner edge when open (right = width + 24), so it stays
+     FAB along the sidebar's inner edge when open (offset + width), so it stays
      visible and usable instead of being hidden — hence the right/left transition. */
   #dt-baseurl-fab { position:fixed; bottom:24px; right:24px; z-index:999988; display:flex; flex-direction:column; align-items:flex-end; gap:6px; transition:right .28s var(--ease), left .28s var(--ease); }
   .dt-baseurl-fab-btn { display:flex; align-items:center; gap:7px; padding:9px 14px; background:var(--ac); color:var(--ac-tx,#fff); border:none; border-radius:30px; cursor:pointer; font-size:calc(12px*var(--dt-fs,1)); font-weight:600; box-shadow:0 4px 16px var(--ring); transition:transform .16s var(--ease), box-shadow .18s, filter .15s; white-space:nowrap; font-family:var(--dt-ui-font,'IBM Plex Sans',-apple-system,sans-serif); }
@@ -812,6 +812,10 @@ const CSS = `
      button corner). Prior versions used an opacity+visibility transition that
      failed to reveal in some page contexts; display toggling is bulletproof. */
   .dt-baseurl-fab-menu { display:none; position:absolute; bottom:calc(100% + 10px); right:0; background:var(--bg); border:1px solid var(--bd); border-radius:12px; box-shadow:var(--shadow-lg); padding:6px; min-width:210px; max-width:320px; transform-origin:bottom right; }
+  #dt-baseurl-fab.dt-fab-left { align-items:flex-start; }
+  #dt-baseurl-fab.dt-fab-top .dt-baseurl-fab-menu { bottom:auto; top:calc(100% + 10px); transform-origin:top right; }
+  #dt-baseurl-fab.dt-fab-left .dt-baseurl-fab-menu { right:auto; left:0; transform-origin:bottom left; }
+  #dt-baseurl-fab.dt-fab-top.dt-fab-left .dt-baseurl-fab-menu { transform-origin:top left; }
   .dt-baseurl-fab-menu.open { display:block; animation:dt-fab-menu-in .2s var(--ease); }
   @keyframes dt-fab-menu-in { from { opacity:0; transform:translateY(10px) scale(.96); } to { opacity:1; transform:none; } }
   .dt-baseurl-fab-menu.open .dt-baseurl-fab-item { animation:dt-fab-item-in .24s var(--ease) backwards; }

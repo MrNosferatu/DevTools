@@ -25,6 +25,24 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
           <label class="dt-toggle"><input type="checkbox" id="dt-baseurl-enabled"><div class="dt-toggle-track"><div class="dt-toggle-thumb"></div></div></label>
         </div>
         <div class="dt-row-sub" style="margin-bottom:14px;color:var(--mu);font-size:calc(11px*var(--dt-fs,1))">When enabled, a floating button appears on matching pages letting you swap the base URL.</div>
+        <div class="dt-row" style="margin-bottom:8px">
+          <div class="dt-row-label">Button corner</div>
+          <div class="dt-side-toggle" id="dt-baseurl-fab-corner">
+            <button class="dt-side-btn" data-corner="tl" type="button" title="Top left">↖</button>
+            <button class="dt-side-btn" data-corner="tr" type="button" title="Top right">↗</button>
+            <button class="dt-side-btn" data-corner="bl" type="button" title="Bottom left">↙</button>
+            <button class="dt-side-btn" data-corner="br" type="button" title="Bottom right">↘</button>
+          </div>
+        </div>
+        <div class="dt-row" style="margin-bottom:14px">
+          <div class="dt-row-label">Offset (px)</div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="color:var(--mu);font-size:calc(11px*var(--dt-fs,1))">X</span>
+            <input type="text" inputmode="numeric" class="dt-slider-val-input" id="dt-baseurl-fab-x" title="Distance from the left/right edge (↑/↓ to nudge, Shift for 10)">
+            <span style="color:var(--mu);font-size:calc(11px*var(--dt-fs,1))">Y</span>
+            <input type="text" inputmode="numeric" class="dt-slider-val-input" id="dt-baseurl-fab-y" title="Distance from the top/bottom edge (↑/↓ to nudge, Shift for 10)">
+          </div>
+        </div>
       </div>
       <div class="dt-section" id="dt-baseurl-groups-section">
         <div class="dt-slabel">URL Groups</div>
@@ -63,8 +81,77 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
       renderBaseUrlGroups();
       checkBaseUrlFab();
     });
+    initFabPosControls();
     renderBaseUrlGroups();
     checkBaseUrlFab();
+  }
+
+  // ─── FAB position (corner + edge offsets) ────────────────────────────────────
+  const FAB_CORNERS = ['tl', 'tr', 'bl', 'br'];
+  function normFabPos(p) {
+    p = p && typeof p === 'object' ? p : {};
+    const clamp = v => Math.max(0, Math.min(2000, Math.round(Number.isFinite(+v) && v !== null && v !== '' ? +v : 24)));
+    return { corner: FAB_CORNERS.includes(p.corner) ? p.corner : 'br', x: clamp(p.x), y: clamp(p.y) };
+  }
+  function syncFabPosUI() {
+    const pos = state.baseUrl.fabPos;
+    $$('#dt-baseurl-fab-corner .dt-side-btn').forEach(b => b.classList.toggle('active', b.dataset.corner === pos.corner));
+    const xi = $('dt-baseurl-fab-x'), yi = $('dt-baseurl-fab-y');
+    const focused = $1 ? $1(':focus') : null;
+    if (xi && xi !== focused) xi.value = pos.x;
+    if (yi && yi !== focused) yi.value = pos.y;
+  }
+  function saveFabPos(patch) {
+    state.baseUrl.fabPos = normFabPos({ ...state.baseUrl.fabPos, ...patch });
+    Store.set('baseurl.fabPos', state.baseUrl.fabPos);
+    positionFab();
+    syncFabPosUI();
+  }
+  function initFabPosControls() {
+    $$('#dt-baseurl-fab-corner .dt-side-btn').forEach(b => b.addEventListener('click', () => saveFabPos({ corner: b.dataset.corner })));
+    for (const axis of ['x', 'y']) {
+      const input = $('dt-baseurl-fab-' + axis);
+      if (!input) continue;
+      const commit = () => {
+        const v = input.value.trim();
+        if (v !== '' && Number.isFinite(+v)) saveFabPos({ [axis]: +v });
+        input.value = state.baseUrl.fabPos[axis];
+      };
+      input.addEventListener('change', commit);
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { commit(); input.blur(); }
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const step = (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+          saveFabPos({ [axis]: state.baseUrl.fabPos[axis] + step });
+          input.value = state.baseUrl.fabPos[axis];
+        }
+      });
+    }
+    syncFabPosUI();
+  }
+  // Places the FAB in its configured corner. When the sidebar is open on the
+  // same side as the FAB, the FAB is pushed past the sidebar's inner edge so the
+  // panel never covers it (the CSS left/right transition animates it in step).
+  // Called by the core applyLayout() on every layout/open/close change.
+  function positionFab() {
+    const fab = $('dt-baseurl-fab');
+    if (!fab || !state.baseUrl) return;
+    const { corner, x, y } = state.baseUrl.fabPos;
+    const top = corner[0] === 't', left = corner[1] === 'l';
+    const sbLeft = !!state.layout && state.layout.side === 'left';
+    const push = !!state.sidebarOpen && left === sbLeft;
+    const dx = x + (push ? ((state.layout && state.layout.width) || 0) : 0);
+    fab.style.top    = top ? y + 'px' : 'auto';
+    fab.style.bottom = top ? 'auto' : y + 'px';
+    fab.style.left   = left ? dx + 'px' : 'auto';
+    fab.style.right  = left ? 'auto' : dx + 'px';
+    fab.classList.toggle('dt-fab-top', top);
+    fab.classList.toggle('dt-fab-left', left);
+    // Close the switcher menu on any position change so it never animates
+    // mid-slide from a stale anchor position.
+    const fabMenu = $('dt-baseurl-fab-menu');
+    if (fabMenu) fabMenu.classList.remove('open');
   }
 
   // Debounced persistence + derived-UI refresh for rapid text input.
@@ -455,10 +542,12 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
     return {
       enabled: Store.get('baseurl.enabled', false),
       groups,
+      fabPos: normFabPos(Store.get('baseurl.fabPos', null)),
     };
   }
 
   const storageSyncHandlers = {
+    'baseurl.fabPos':  () => { state.baseUrl.fabPos = normFabPos(Store.get('baseurl.fabPos', null)); positionFab(); syncFabPosUI(); },
     'baseurl.enabled': () => { state.baseUrl.enabled = Store.get('baseurl.enabled', false); checkBaseUrlFab(); },
     'baseurl.groups':  () => {
       state.baseUrl.groups = Store.get('baseurl.groups', []);
@@ -484,5 +573,6 @@ DT_registerPlugin(function createBaseUrlPlugin(ctx) {
     initPanel: initBaseUrlPanel,
     getDefaultState,
     storageSyncHandlers,
+    onLayout: positionFab,
   };
 });
