@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — Network Monitor Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.31
+// @version      3.6.32
 // @description  Network Monitor plugin for DevTools Sidebar — a simple persistent network log with regex/search filtering and literal cURL export.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -147,7 +147,9 @@ DT_registerPlugin(function createMonitorPlugin(ctx) {
   // version) — this is meant to be pasted into a terminal and actually run.
   function buildRealCurl(entry) {
     const SKIP = new Set(['content-length','connection','host']);
-    let curl = `curl '${entry.url.replace(/'/g, "'\"'\"'")}'`;
+    // Captured URLs can be relative ('/api/x') — curl needs an absolute one.
+    let url = entry.url; try { url = new URL(entry.url, location.href).href; } catch {}
+    let curl = `curl '${url.replace(/'/g, "'\"'\"'")}'`;
     if (entry.method !== 'GET') curl += ` \\\n  -X ${entry.method}`;
     Object.entries(entry.reqHeaders || {}).forEach(([k,v]) => {
       if (SKIP.has(k.toLowerCase())) return;
@@ -225,11 +227,7 @@ DT_registerPlugin(function createMonitorPlugin(ctx) {
     html += `<div class="dt-rec-endpoint-actions"><button class="dt-bench-copy-btn dt-mon-copy-curl">Copy as cURL</button></div>`;
     container.innerHTML = html;
     container.querySelector('.dt-mon-copy-curl').addEventListener('click', e => {
-      const curl = buildRealCurl(entry);
-      navigator.clipboard.writeText(curl).then(() => {
-        const btn = e.currentTarget, orig = btn.textContent;
-        btn.textContent = 'Copied! ✓'; setTimeout(() => btn.textContent = orig, 1800);
-      });
+      ctx.copyToClipboard(buildRealCurl(entry), e.currentTarget);
     });
   }
 

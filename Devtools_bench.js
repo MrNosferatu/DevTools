@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — Bench Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.31
+// @version      3.6.32
 // @description  Bench plugin for DevTools Sidebar — manual or captured request benchmarking with concurrency, warmup, and a results sparkline.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -742,12 +742,7 @@ DT_registerPlugin(function createBenchPlugin(ctx) {
       '',
       lines.join('\n'),
     ].join('\n');
-    navigator.clipboard?.writeText(text).then(() => {
-      const btn = $('dt-bench-copy-results');
-      const orig = btn.textContent;
-      btn.textContent = 'Copied!';
-      setTimeout(() => btn.textContent = orig, 1800);
-    });
+    ctx.copyToClipboard(text, $('dt-bench-copy-results'));
   }
 
   function getDefaultState() {
