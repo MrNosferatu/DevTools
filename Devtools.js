@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar
 // @namespace    http://tampermonkey.net/
-// @version      3.6.32
+// @version      3.6.33
 // @description  Some tools for web development
 // @author       MrNosferatu
 // @match        http://*/*
@@ -2604,17 +2604,34 @@
     return curl;
   }
 
-  function copyToClipboard(text, btnId) {
-    const btn = $(btnId);
-    const originalText = btn.textContent;
-    const confirm = () => { btn.textContent = 'Copied! ✓'; setTimeout(() => { btn.textContent = originalText; }, 2000); };
-
-    navigator.clipboard.writeText(text).then(confirm).catch(() => {
-      const ta = document.createElement('textarea');
-      ta.value = text; document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); document.body.removeChild(ta);
-      confirm();
-    });
+  // Copy `text` and flash "Copied! ✓" on the button (an element or its id).
+  // The button is resolved synchronously — never read event.currentTarget in an
+  // async callback, it's null once dispatch ends. Falls back to execCommand
+  // (inside our shadow root, so page focus handlers never see the helper
+  // textarea) when the async Clipboard API is missing or blocked by the site's
+  // permissions policy.
+  function copyToClipboard(text, btnOrId) {
+    const btn = typeof btnOrId === 'string' ? $(btnOrId) : btnOrId;
+    const flash = label => {
+      if (!btn) return;
+      if (btn._dtCopyTimer) clearTimeout(btn._dtCopyTimer); else btn._dtCopyOrig = btn.textContent;
+      btn.textContent = label;
+      btn._dtCopyTimer = setTimeout(() => { btn.textContent = btn._dtCopyOrig; btn._dtCopyTimer = null; }, 1800);
+    };
+    const fallback = () => {
+      let ok = false;
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        const mount = rootMount() || document.body; mount.appendChild(ta);
+        ta.select(); ok = document.execCommand('copy'); ta.remove();
+      } catch {}
+      flash(ok ? 'Copied! ✓' : 'Copy failed');
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => flash('Copied! ✓'), fallback);
+      else fallback();
+    } catch { fallback(); }
   }
 
   // ─── Request Modal ────────────────────────────────────────────────────────────
@@ -4256,6 +4273,7 @@
     notifyPluginsBaseUrlGroupsChanged,
     // document-level listeners that also see events from inside the (isolated) UI
     onDoc, offDoc,
+    copyToClipboard,
   };
   const plugins = (window.__DT_PLUGIN_FACTORIES__ || []).map(factory => factory(ctx));
   plugins.forEach(p => { if (p.getDefaultState) state[p.id] = p.getDefaultState(); });

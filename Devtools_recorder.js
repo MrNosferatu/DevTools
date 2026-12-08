@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DevTools Sidebar — API Recorder Plugin
 // @namespace    http://tampermonkey.net/
-// @version      3.6.32
+// @version      3.6.33
 // @description  API Recorder plugin for DevTools Sidebar — passively documents endpoint shapes and exports/pushes them as a Postman collection.
 // @author       MrNosferatu
 // ==/UserScript==
@@ -1176,11 +1176,7 @@ DT_registerPlugin(function createRecorderPlugin(ctx) {
     html += `<div class="dt-rec-endpoint-actions"><button class="dt-bench-copy-btn dt-rec-copy-curl">Copy as cURL</button></div>`;
     container.innerHTML = html;
     container.querySelector('.dt-rec-copy-curl').addEventListener('click', e => {
-      const curl = buildTypedCurl(ep);
-      navigator.clipboard.writeText(curl).then(() => {
-        const btn = e.currentTarget, orig = btn.textContent;
-        btn.textContent = 'Copied! ✓'; setTimeout(() => btn.textContent = orig, 1800);
-      });
+      ctx.copyToClipboard(buildTypedCurl(ep), e.currentTarget);
     });
     if (scope) renderEndpointMockList(container, key, ep, bucket);
   }
